@@ -221,11 +221,11 @@ PIN_A = "AA:BB:CC:DD:EE:01"
 
 def pick(monkeypatch, bssid, signal=80):
     sel = portal.wifi_pinning.Selection(bssid, signal if bssid else None, 60, 3, "pin" if bssid else "single")
-    monkeypatch.setattr(portal.wifi_pinning, "choose_pin", lambda run, ssid, sleep=None: sel)
+    monkeypatch.setattr(portal.wifi_pinning, "choose_pin", lambda run, ssid, sleep=None, iface=None: sel)
 
 
 def health(monkeypatch, passed, loss):
-    monkeypatch.setattr(portal.wifi_pinning, "health_check", lambda run: portal.wifi_pinning.HealthResult(passed, loss, False))
+    monkeypatch.setattr(portal.wifi_pinning, "health_check", lambda run, iface=None: portal.wifi_pinning.HealthResult(passed, loss, False))
 
 
 def has(run, *prefix):
@@ -300,7 +300,7 @@ def test_api_set_wifi_reports_pin(monkeypatch):
 
 
 def test_api_get_wifi_reports_pinned(monkeypatch):
-    monkeypatch.setattr(portal, "get_wifi_data", lambda: {"SSID": [], "CONNECTED": ""})
+    monkeypatch.setattr(portal, "get_wifi_data", lambda iface: {"SSID": [], "CONNECTED": ""})
     monkeypatch.setattr(portal, "can_access_internet", lambda: False)
     monkeypatch.setattr(portal, "get_ssh_public_key", lambda: "")
     monkeypatch.setattr(portal, "get_ip_address", lambda ifname: None)
@@ -328,7 +328,7 @@ def test_setup_marker_written_before_choosing_a_pin(monkeypatch):
     order = []
     monkeypatch.setattr(portal.wifi_pinning, "save_pin_marker", lambda run, uuid: order.append("marker") or True)
     monkeypatch.setattr(portal.wifi_pinning, "choose_pin",
-                        lambda run, ssid, sleep=None: order.append("choose") or portal.wifi_pinning.Selection(reason="single"))
+                        lambda run, ssid, sleep=None, iface=None: order.append("choose") or portal.wifi_pinning.Selection(reason="single"))
     portal.setup_wifi_connection("Mesh", "password1", run=FakeRunner([UUIDQ]), sleep=no_sleep)
     assert order == ["marker", "choose"]
 

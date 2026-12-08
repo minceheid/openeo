@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """openeo Wi-Fi watchdog. Run every 60 s by openeo_wifi_watchdog.timer, as root.
 
+Keeps custom-wifi bound to a USB Wi-Fi adapter whenever one is plugged in, and on the
+onboard radio otherwise: it follows the adapter being plugged in or out, and moves back
+to the onboard radio if the adapter can't hold a connection (decide_interface()).
+
 Unpins custom-wifi when its pinned node goes away or stops carrying traffic, reconnects
 when NM has given up, and re-pins once the link has been stable again: after its own
 unpin, or whenever setup marked the profile for pinning (wp.PIN_MARKER, which survives reboots). The rules live in
@@ -18,6 +22,7 @@ from collections import namedtuple
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 import wifi_pinning as wp
+import wifi_interfaces as wi
 
 # kind: CLEAR_PIN | CON_UP | CHECK_HEALTH | REPIN_SCAN | LOG
 Action = namedtuple("Action", "kind fields")
@@ -52,6 +57,8 @@ def default_state():
         "status_since": None,   # wall-clock epoch
         "last_event": None,     # last executor line other than RECONNECT
         "last_event_at": None,  # wall-clock epoch
+        "usb_since": None,      # when a USB adapter was first seen plugged in, this run of presence
+        "usb_failed": False,    # the USB adapter couldn't connect; use onboard until a reboot or new setup
     }
 
 
@@ -119,6 +126,42 @@ def record_events(state, events, now, *, lock_age, setup_done_age=None):
         if drop not in state["drops"]:
             state["drops"].append(drop)
     return state
+
+
+def decide_interface(state, now, *, bound, present, usb, onboard, link_up, profile_exists, lock_age):
+    """Choose the interface custom-wifi should be bound to. Pure: returns (target, reason, new_state),
+    where target None leaves the binding alone.
+    bound: the profile's interface; present: names of all Wi-Fi interfaces now; usb and onboard:
+    the USB adapter's and the onboard radio's interface, or None."""
+    if not profile_exists or (lock_age is not None and lock_age < wp.LOCK_STALE):
+        return None, None, state
+
+    state = dict(state)
+    if usb is None:
+        state["usb_since"] = None
+    elif state["usb_since"] is None:
+        state["usb_since"] = now
+    use_usb = usb is not None and not state["usb_failed"]
+    preferred = usb if use_usb else (onboard or usb)
+    if not preferred:
+        return None, None, state
+
+    # The interface it is bound to has gone: unplugged, or renamed at boot
+    if bound not in present:
+        return preferred, "missing", state
+
+    # A USB adapter has been plugged in (or came up under the onboard radio's old name)
+    if use_usb and bound != usb and now - state["usb_since"] >= wp.USB_SETTLE:
+        return usb, "usb_attached", state
+
+    # The USB adapter can't hold a connection; never let it strand the charger
+    if bound == usb and onboard and onboard != usb and not link_up:
+        down_for = _since(now, state["down_since"])
+        if down_for is not None and down_for >= wp.USB_GIVEUP_AFTER:
+            state["usb_failed"] = True
+            return onboard, "usb_down", state
+
+    return None, None, state
 
 
 def decide(state, now, *, link_up, pinned, profile_exists, lock_age, pin_wanted=False):
@@ -402,8 +445,9 @@ def _loss(result):
 
 
 class Executor:
-    def __init__(self, run, now, now_wall, lock_path, sleep, pinned):
+    def __init__(self, run, now, now_wall, lock_path, sleep, pinned, iface=wp.WIFI_INTERFACE):
         self.run, self.now, self.now_wall = run, now, now_wall
+        self.iface = iface
         self.lock_path, self.sleep = lock_path, sleep
         self.ctx = {"bssid": pinned or None}
         self.lines = []
@@ -439,11 +483,11 @@ class Executor:
             elif action.kind == "LOG":
                 self.log(action.fields)
             elif action.kind == "CHECK_HEALTH":
-                result = wp.health_check(self.run)
+                result = wp.health_check(self.run, self.iface)
                 detail = {"gateway": result.gateway, "loss": _loss(result)}
                 if not result.passed:
                     # Signal at the moment of failure: a good one means the AP's uplink, not the radio
-                    station = wp.station_info(self.run)
+                    station = wp.station_info(self.run, self.iface)
                     detail.update(rssi=station.get("rssi"), tx_failed=station.get("tx_failed"))
                 self.ctx.update(detail)
                 more, state = after_health(state, self.now, "periodic", result.passed, self.ctx["bssid"],
@@ -455,29 +499,51 @@ class Executor:
 
     def repin(self, state):
         selection = wp.choose_pin(self.run, wp.profile_ssid(self.run), self.sleep,
-                                  exclude=frozenset(state["excluded_bssids"]))
+                                  exclude=frozenset(state["excluded_bssids"]), iface=self.iface)
         if not selection.bssid:
             return state    # stay unpinned, try again in an hour
         self.check_lock()
         wp.set_pin(self.run, selection.bssid)
         # Always re-activate: a profile change doesn't reach the running connection
         if wp.con_up(self.run).returncode == 0:
-            result = wp.health_check(self.run)
+            result = wp.health_check(self.run, self.iface)
         else:
             # The node refused us; never keep a pin on it (as at setup)
             result = wp.HealthResult(False, None, True)
         self.ctx.update(bssid=selection.bssid, signal=selection.signal, loss=_loss(result))
         if result.passed:
-            self.ctx["station"] = wp.station_info(self.run)
+            self.ctx["station"] = wp.station_info(self.run, self.iface)
         more, state = after_health(state, self.now, "repin", result.passed, self.ctx["bssid"])
         return self.execute(more, state)
 
 
+def rebind(run, state, now, executor, target, reason, bound, usb, onboard):
+    """Bind custom-wifi to target and reconnect. If a USB adapter refuses the connection,
+    go straight back to the onboard radio. Returns (state, interface now bound)."""
+    executor.check_lock()
+    wp.set_profile_interface(run, target)
+    rc = wp.con_up(run).returncode
+    executor.emit(wp.format_event("IFACE", {
+        "from": bound or None, "to": target, "usb": "yes" if target == usb else "no",
+        "reason": reason, "rc": rc}))
+    state = dict(state)
+    state.update(last_reconnect=now, up_since=None, down_since=None)
+    if rc != 0 and target == usb and onboard and onboard != usb:
+        state["usb_failed"] = True
+        executor.check_lock()
+        wp.set_profile_interface(run, onboard)
+        rc = wp.con_up(run).returncode
+        executor.emit(wp.format_event("IFACE", {
+            "from": target, "to": onboard, "usb": "no", "reason": "usb_failed", "rc": rc}))
+        target = onboard
+    return state, target
+
+
 def run_once(run, now, now_wall, state_path=wp.STATE_FILE, lock_path=wp.SETUP_LOCK, sleep=time.sleep,
-             status_path=None, marker_path=None):
+             status_path=None, marker_path=None, sysfs=None):
     """One watchdog run. 'now' is monotonic time; returns the log lines it printed.
-    status_path None means wp.STATUS_FILE, marker_path None wp.PIN_MARKER. A run that ends in ERROR leaves the status file
-    alone, so the main app sees it go stale."""
+    status_path None means wp.STATUS_FILE, marker_path None wp.PIN_MARKER, sysfs None wi.SYSFS_NET.
+    A run that ends in ERROR leaves the status file alone, so the main app sees it go stale."""
     executor = None
     try:
         state = load_state(state_path)
@@ -486,23 +552,41 @@ def run_once(run, now, now_wall, state_path=wp.STATE_FILE, lock_path=wp.SETUP_LO
         if uuid and uuid != state["profile_uuid"]:
             state = default_state() | {"profile_uuid": uuid}
         pin_wanted = bool(uuid) and wp.read_pin_marker(marker_path or wp.PIN_MARKER) == uuid
-        events, state["journal_cursor"] = wp.read_wpa_events(run, state["journal_cursor"], wp.boot_id())
+        interfaces = wi.list_interfaces(sysfs)
+        usb, onboard = wi.usb_interface(interfaces), wi.onboard_interface(interfaces)
+        bound = wp.profile_interface(run)
+        iface = bound or wi.client_interface(interfaces)
+        events, state["journal_cursor"] = wp.read_wpa_events(run, state["journal_cursor"], wp.boot_id(), iface)
         lock = lock_age(lock_path, now_wall)
         state = record_events(state, events, now, lock_age=lock,
                               setup_done_age=lock_age(wp.setup_done_path(lock_path), now_wall))
         pinned = wp.get_pin(run)
-        executor = Executor(run, now, now_wall, lock_path, sleep, pinned)
-        link = wp.link_state(run)
+        executor = Executor(run, now, now_wall, lock_path, sleep, pinned, iface)
+        link = wp.link_state(run, iface)
         profile_exists = wp.profile_exists(run)
-        actions, state = decide(state, now,
-                                link_up=link.up,
-                                pinned=pinned,
-                                profile_exists=profile_exists,
-                                lock_age=lock,
-                                pin_wanted=pin_wanted)
+        target, reason, state = decide_interface(state, now,
+                                                 bound=bound,
+                                                 present={i.name for i in interfaces},
+                                                 usb=usb,
+                                                 onboard=onboard,
+                                                 link_up=link.up,
+                                                 profile_exists=profile_exists,
+                                                 lock_age=lock)
         save_state(state_path, state)
         try:
-            state = executor.execute(actions, state)
+            if target:
+                # Moving interfaces is this run's action; the link rules start afresh next run
+                state, iface = rebind(run, state, now, executor, target, reason, bound, usb, onboard)
+                link = wp.link_state(run, iface)
+            else:
+                actions, state = decide(state, now,
+                                        link_up=link.up,
+                                        pinned=pinned,
+                                        profile_exists=profile_exists,
+                                        lock_age=lock,
+                                        pin_wanted=pin_wanted)
+                save_state(state_path, state)
+                state = executor.execute(actions, state)
         except SetupStarted:
             pass
         save_state(state_path, state)
@@ -517,6 +601,9 @@ def run_once(run, now, now_wall, state_path=wp.STATE_FILE, lock_path=wp.SETUP_LO
                                  link=link,
                                  pinned=wp.get_pin(run),
                                  ssid=wp.profile_ssid(run))
+        # Which radio carries the connection, so the main app reads the right one's signal
+        status["interface"] = iface
+        status["usb"] = wi.is_usb(interfaces, iface)
         save_state(state_path, state)
         save_status(status_path or wp.STATUS_FILE, status)
         return executor.lines

@@ -1,12 +1,16 @@
 #!/bin/sh -e 
 
-# Wireless power saving mode disable
+# Wireless power saving mode disable, on every Wi-Fi interface: the onboard radio and
+# any USB adapter (which may be the charger's link to the owner's network)
 
 # Legacy method
 #/sbin/iwconfig wlan0 power off
 
 # new method 
-/usr/sbin/iw wlan0 set power_save off
+for dev in /sys/class/net/*/phy80211; do
+	[ -e "$dev" ] || continue
+	/usr/sbin/iw dev "$(basename "$(dirname "$dev")")" set power_save off || true
+done
 
 
-exit $?
+exit 0
