@@ -25,6 +25,8 @@ OpenEO is an open-source alternative that can be directly installed on EO Smart 
 - **Real-Time Monitoring**: Live charger status, power metrics, and diagnostics
 - **Session Logging**: Complete charging history with energy consumption (kWh) and cost analysis
 - **Configuration Portal**: Web-based setup for WiFi, timezone, and SSH keys (accessible for 30 minutes after reboot)
+- **Reliable Wi-Fi**: On networks with several access points, the charger locks onto the strongest one, and a watchdog recovers the connection if that access point fails ([details](#wi-fi-reliability))
+- **System Logs**: View app events, the service journal and Wi-Fi events in the web UI
 
 ### ☀️ Solar Integration
 Smart charging based on solar generation with:
@@ -43,7 +45,7 @@ Smart charging based on solar generation with:
 ### 📊 Advanced Features
 - **Load Balancing**: Manage total site current draw to prevent circuit breaker trips
 - **CT Calibration**: Fine-tune current transformer readings with offset and scaling adjustments
-- **Statistics Dashboard**: Comprehensive visualizations of charger operations
+- **Statistics Dashboards**: Charts of charging, session cost and the charger's own health (CPU temperature, memory, Wi-Fi strength, serial errors)
 - **Home Assistant Integration**: MQTT auto-discovery with sensors, schedule and charging controls, and live tariff input
 - **Prometheus Metrics**: Export operational metrics via `/metrics` endpoint
 
@@ -57,9 +59,9 @@ OpenEO Cloud service allows secure internet access to your charger:
 
 ## 📋 Technical Stack
 
-- **Backend**: Python (47.8%) - Core application logic and charger control
-- **Frontend**: JavaScript (44.5%) & HTML (4.8%) - Web-based user interface
-- **Deployment**: Shell scripts (2.5%) - Automated setup and installation
+- **Backend**: Python - Core application logic and charger control
+- **Frontend**: React, built with Vite and Tailwind CSS - Web-based user interface
+- **Deployment**: Shell scripts - Automated setup and installation
 - **Configuration**: SQLite database for persistent settings
 - **License**: MIT
 
@@ -169,6 +171,7 @@ https://github.com/homebridge-plugins/homebridge-openeo
 
 ### Home Page & Status
 - View current charger state and power metrics
+- The status bar shows current (delivered/requested), voltage, power, session kWh, local time and a Wi-Fi health icon (see [Wi-Fi Health](#wi-fi-health))
 - Navigate between multiple charging schedules
 - Create new schedules or delete existing ones
 - Each schedule displays as a separate clockface showing start, end, and amperage
@@ -177,6 +180,7 @@ https://github.com/homebridge-plugins/homebridge-openeo
 Multiple schedules can be defined independently:
 - All defined timer schedules operate simultaneously
 - Manual controls can override timers (disable all or manually switch)
+- The **Manual Control** card starts charging now, at the current set on its amp slider, whatever the schedules say
 - Scroll through schedules on the home page
 - Set start time, end time, and charging amps (6-32A) for each schedule
 
@@ -200,10 +204,10 @@ Access your charging history with:
 </p>
 
 ### Statistics
-Full visualization of charger operations including:
-- Historical performance data
-- Energy consumption trends
-- Load balancing metrics
+Three statistics pages are in the menu:
+- **Charging Statistics**: charger state, current requested (solar, grid and site-limited) and delivered, and the site, vehicle and solar CT readings
+- **Charger Statistics**: the Raspberry Pi's health, with CPU temperature, Wi-Fi strength, load average, free memory and serial errors
+- **Session Statistics**: the current session's kWh, cost and tariff rate
 
 <p align="center">
 <img src="https://github.com/user-attachments/assets/fde895b3-f1b9-412e-b4d5-4eb02fb3200a" style="width:50%; height:auto;"/>
@@ -233,14 +237,14 @@ To enable solar-based charging:
 Prevent circuit breaker trips on shared or looped supplies:
 
 1. Install CT clamp on your inbound electricity supply (usually at meter)
-2. Go to Settings → Load Management
+2. Go to Settings → Site and Solar Load Management
 3. Set site maximum current draw (default is appropriate for most installations)
 4. OpenEO automatically limits charger current to stay within site limits
 
 ### CT Calibration
 Fine-tune current transformer readings (recommended from tablet/laptop):
 
-1. Go to Settings → CT Calibration
+1. Open **CT Calibration** from the menu
 2. View rolling 15-minute chart of CT readings
 3. Adjust using sliders:
    - **Offset**: Added to CT reading (-2A to +2A)
@@ -251,6 +255,35 @@ Fine-tune current transformer readings (recommended from tablet/laptop):
 <p align="center">
 <img src="https://github.com/user-attachments/assets/82ba7e4e-536d-4c29-9d55-d6973e2bc0b3" style="width:50%; height:auto;"/>
 </p>
+
+### Other Settings
+- **Charger Options → Charger Name / Charger ID**: the name shown on the home screen and used by APIs, and an ID for APIs such as OCPP
+- **Charger Options → Overall Current Limit**: the most current any schedule, manual charge or remote control can ask for. It does not override the current limit set on the charger's own circuit board
+- **Charger Options → Mains Voltage Correction**: scales the voltage reported by the charger (default 77.8%). Fine-tune it against a voltmeter reading to make session kWh more accurate
+- **Switch → Retain state on restart**: on by default. Turn it off so that no power is delivered after a restart until charging is turned on again
+- **Scheduler → Schedule Clockface Step Size**: 5, 10 or 15 minutes per step on the schedule clockface
+
+### System Logs
+Open **System Logs** from the menu to read the charger's logs without SSH. It has three tabs:
+- **App Events**: OpenEO's own events, such as tariff fallback and Wi-Fi health changes
+- **Service Journal**: the openeo service's journal, including Home Assistant MQTT disconnects, why they happened and how long each outage lasted
+- **Wi-Fi**: events from the Wi-Fi watchdog, such as drops, reconnects and access point changes
+
+Choose how many lines to show (200 to 5000) and filter them by text.
+
+### Wi-Fi Reliability
+Mesh and multi-access-point networks can leave the charger on a weak access point, or moving between them. OpenEO handles this for you:
+
+- **Access point pinning**: when you join a network in the configuration portal and it finds more than one access point for that network name, it locks the charger to the strongest one. The portal shows "Multiple access points detected – locked to …". The pin is kept only if the connection and a health check of the router succeed.
+- **Watchdog**: every minute, a watchdog checks the connection. It removes the pin and connects to any access point on the network if the pinned one disappears, keeps dropping the charger, or fails two checks of the router in a row (more than 20% of pings lost). It reconnects if the network gives up, and pins again once the connection has been stable for 10 minutes. An access point it had to leave is not pinned again until the next setup or reboot.
+
+### Wi-Fi Health
+The Wi-Fi icon in the status bar shows what the watchdog found:
+- **Green**: Wi-Fi OK
+- **Amber**: a warning, such as a weak signal, two or more drops in the last hour, or running without a pinned access point after a problem
+- **Red**: a problem, such as Wi-Fi dropping on every access point. A crossed-out icon means the charger is offline
+
+Click the icon to see the message, when it started, and a link to the Wi-Fi tab of System Logs. The same status is published to Home Assistant as the **Wi-Fi Health** and **Wi-Fi Pinned AP** sensors.
 
 ---
 
@@ -353,8 +386,10 @@ Export metrics in Prometheus format for time-series monitoring:
 OpenEO checks for new releases periodically and displays update availability on the home page.
 
 ### Update via Web Interface
-1. Click the update notification on the home page
-2. Follow the on-screen instructions
+1. Open **Update OpenEO** from the menu
+2. Click **Update OpenEO** and follow the on-screen output
+
+The update button only works on the current Debian 13 (trixie) SD image. On older images it is disabled and shows "Unsupported OS": write a new SD image, or update from the command line.
 
 ### Update via Command Line
 ```bash
@@ -458,8 +493,8 @@ For more details, explore the repository structure and module documentation.
 
 ## 🐛 Troubleshooting
 
-### "Waiting" Message on Startup
-Normal during initial boot—software is establishing communication with charger. If it persists:
+### "Initialising" or "Cannot Connect to the Controller Board" Banner
+OpenEO starts its web UI even when it can't talk to the charger's controller board. While it connects, the dashboard shows an **Initialising** banner, which can last up to two minutes after boot. If the connection doesn't come up, or is lost later, the banner changes to **OpenEO cannot connect to the controller board** and charging controls may not work. If it persists:
 
 1. Turn off power to charger at consumer unit
 2. Remove enclosure cover
