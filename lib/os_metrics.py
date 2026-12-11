@@ -6,8 +6,9 @@ A module to periodically check OS statistics that are not necessary to check eve
 """
 #################################################################################
 
-import logging,re,subprocess
+import logging,re,subprocess,time
 import globalState
+from lib import wifi_status
 from urllib.request import urlopen
 
 from lib.PluginSuperClass import PluginSuperClass
@@ -28,7 +29,10 @@ class os_metricsClassPlugin(PluginSuperClass):
 
 
         globalState.stateDict["sys_cpu_temperature"]=self.get_temperature()
-        globalState.stateDict["sys_wifi_strength"]=self.get_wifi_strength_percent()
+        # The watchdog says which radio carries the connection: a USB adapter when one is fitted
+        status = wifi_status.read_status(wifi_status.STATUS_FILE, time.time())
+        interface = status.get("interface") or "wlan0"
+        globalState.stateDict["sys_wifi_strength"]=self.get_wifi_strength_percent(interface)
         
         return 0
     

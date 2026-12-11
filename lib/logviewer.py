@@ -28,9 +28,11 @@ WIFI_UNITS = ("openeo_wifi_watchdog", "openeo_portal", "wpa_supplicant")
 WIFI_MAX_LINES = 1000
 # Allowlist: old setup-portal request lines contain the Wi-Fi password, so only
 # lines whose message starts with a known event name may ever be shown.
-WIFI_EVENTS = frozenset({"PIN", "PIN_REJECTED", "UNPIN", "REPIN", "REPIN_GIVEUP", "RECONNECT", "HEALTH_FAIL", "ERROR"})
+WIFI_EVENTS = frozenset({"PIN", "PIN_REJECTED", "UNPIN", "REPIN", "REPIN_GIVEUP", "RECONNECT", "HEALTH_FAIL", "ERROR",
+                         "IFACE"})
 _LIFECYCLE = (r"\[STARTUP\]", r"\[SHUTDOWN\]")
-_WPA_EVENTS = r"wlan0: CTRL-EVENT-(DISCONNECTED|ASSOC-REJECT|SSID-TEMP-DISABLED|CONNECTED)"
+# Any wlanN: with a USB Wi-Fi adapter the client is often wlan1
+_WPA_EVENTS = r"wlan\d+: CTRL-EVENT-(DISCONNECTED|ASSOC-REJECT|SSID-TEMP-DISABLED|CONNECTED)"
 _JOURNAL_MESSAGE = re.compile(r"^\S+ \S+ [^\s\[:]+(?:\[\d+\])?: (.*)$")
 _WPA_EVENT = re.compile("^" + _WPA_EVENTS + r"\b")
 # journalctl --grep pattern for the same messages. It only narrows what journalctl reads,
