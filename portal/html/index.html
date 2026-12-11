@@ -279,8 +279,9 @@
       const text = document.getElementById("network-text");
       icon.textContent = online ? "✅" : "❌";
       icon.className = online ? "green" : "red";
-      const via = myData["USB"] ? ", via USB Wi-Fi adapter" : "";
-      text.textContent = online ? "Internet Online (" + myData["IP"] + via + ")" : "Internet Offline";
+      const via = {usb_wifi: ", via USB Wi-Fi adapter", wired: ", wired"}[myData["LINK"]] || "";
+      const ip = myData["IP"] ? myData["IP"] + via : (via ? via.slice(2) : "");
+      text.textContent = online ? "Internet Online" + (ip ? " (" + ip + ")" : "") : "Internet Offline";
 
       if (online) {
         document.getElementById("update-div").style.display = 'Block';

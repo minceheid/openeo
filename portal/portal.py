@@ -69,9 +69,14 @@ def api_get_wifi(params):
     data=get_wifi_data(iface)
     data["INTERNET"]=can_access_internet()
     data["SSH"]=get_ssh_public_key()
-    data["IP"]=get_ip_address(iface)
-    data["INTERFACE"]=iface
-    data["USB"]=usb
+    # Show the address of whatever carries the default route: on a wired charger the
+    # Wi-Fi client has no address, so it would show as null
+    route = wifi_interfaces.default_route_interface()
+    link = route or iface
+    data["IP"]=get_ip_address(link)
+    data["INTERFACE"]=link
+    data["LINK"]=wifi_interfaces.link_kind(link) if route else ("usb_wifi" if usb else "wifi")
+    data["USB"]=data["LINK"] == "usb_wifi"
     data["PINNED"]=wifi_pinning.get_pin(wifi_pinning.make_runner(sudo=True))
     return data
 

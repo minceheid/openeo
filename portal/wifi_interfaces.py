@@ -89,6 +89,37 @@ def is_usb(interfaces, name):
     return any(i.name == name and i.usb for i in interfaces)
 
 
+def default_route_interface(proc_route="/proc/net/route"):
+    """The interface carrying the IPv4 default route (lowest metric), or None. This is the
+    charger's link to the owner's network, whether Wi-Fi or a cable."""
+    try:
+        with open(proc_route) as f:
+            rows = f.read().splitlines()[1:]
+    except OSError:
+        return None
+    best = None
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 8 or fields[1] != "00000000" or fields[7] != "00000000":
+            continue
+        try:
+            flags, metric = int(fields[3], 16), int(fields[6])
+        except ValueError:
+            continue
+        if flags & 0x1 and (best is None or metric < best[0]):    # RTF_UP
+            best = (metric, fields[0])
+    return best[1] if best else None
+
+
+def link_kind(name, sysfs=None):
+    """How an interface connects: "usb_wifi", "wifi" (onboard) or "wired"."""
+    sysfs = sysfs or SYSFS_NET
+    base = os.path.join(sysfs, name)
+    if not os.path.exists(os.path.join(base, "phy80211")):
+        return "wired"
+    return "usb_wifi" if "/usb" in os.path.realpath(os.path.join(base, "device")) else "wifi"
+
+
 def main(argv):
     choices = {"onboard": onboard_interface, "usb": usb_interface, "client": client_interface}
     if len(argv) != 2 or argv[1] not in choices:

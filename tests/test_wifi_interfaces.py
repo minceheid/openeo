@@ -309,6 +309,8 @@ def test_setup_without_usb_uses_onboard(monkeypatch, tmp_path):
 
 def test_get_wifi_scans_and_reports_the_client_interface(monkeypatch, pi_with_usb):
     monkeypatch.setattr(portal.wifi_interfaces, "list_interfaces", lambda: real(pi_with_usb))
+    monkeypatch.setattr(portal.wifi_interfaces, "default_route_interface", lambda: "wlan1")
+    monkeypatch.setattr(portal.wifi_interfaces, "SYSFS_NET", pi_with_usb)
     seen = {}
     monkeypatch.setattr(portal, "get_wifi_data", lambda iface: seen.setdefault("scan", iface) and {"SSID": []})
     monkeypatch.setattr(portal, "can_access_internet", lambda: False)
@@ -331,3 +333,63 @@ def test_log_viewer_shows_usb_events_and_rebinds():
     assert logviewer.is_wifi_event(PFX + " openeo-wifi-watchdog[1]: IFACE from=wlan0 to=wlan1 usb=yes reason=usb_attached rc=0")
     assert logviewer.is_wifi_event(PFX + " wpa_supplicant[1]: wlan1: CTRL-EVENT-DISCONNECTED bssid=02:ec:da:fd:20:a6 reason=3")
     assert not logviewer.is_wifi_event(PFX + " wpa_supplicant[1]: uap0: CTRL-EVENT-DISCONNECTED bssid=02:ec:da:fd:20:a6")
+
+
+# =========================
+# The link the portal reports (wired chargers showed "(null)")
+# =========================
+
+ROUTE_HDR = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+
+
+def route_file(tmp_path, *rows):
+    p = tmp_path / "route"
+    p.write_text(ROUTE_HDR + "".join(f"{i}\t{d}\t017BA8C0\t{f}\t0\t0\t{m}\t{mask}\t0\t0\t0\n"
+                                     for i, d, f, m, mask in rows))
+    return str(p)
+
+
+def test_default_route_picks_lowest_metric(tmp_path):
+    p = route_file(tmp_path, ("wlan0", "00000000", "0003", 600, "00000000"),
+                   ("eth0", "00000000", "0003", 100, "00000000"),
+                   ("eth0", "007BA8C0", "0001", 100, "00FFFFFF"))
+    assert wi.default_route_interface(p) == "eth0"
+
+
+def test_default_route_none_when_missing(tmp_path):
+    assert wi.default_route_interface(route_file(tmp_path, ("uap0", "0004A8C0", "0001", 0, "00FFFFFF"))) is None
+    assert wi.default_route_interface(str(tmp_path / "nope")) is None
+
+
+def test_link_kind(pi_with_usb):
+    assert wi.link_kind("wlan0", pi_with_usb) == "wifi"
+    assert wi.link_kind("wlan1", pi_with_usb) == "usb_wifi"
+    assert wi.link_kind("eth0", pi_with_usb) == "wired"
+
+
+def get_wifi(monkeypatch, sysfs, route, ips):
+    monkeypatch.setattr(portal.wifi_interfaces, "list_interfaces", lambda: real(sysfs))
+    monkeypatch.setattr(portal.wifi_interfaces, "default_route_interface", lambda: route)
+    monkeypatch.setattr(portal.wifi_interfaces, "SYSFS_NET", sysfs)
+    monkeypatch.setattr(portal, "get_wifi_data", lambda iface: {"SSID": []})
+    monkeypatch.setattr(portal, "can_access_internet", lambda: True)
+    monkeypatch.setattr(portal, "get_ssh_public_key", lambda: "")
+    monkeypatch.setattr(portal, "get_ip_address", lambda ifname: ips.get(ifname))
+    monkeypatch.setattr(portal.wifi_pinning, "get_pin", lambda run: "")
+    return portal.api_get_wifi({})
+
+
+def test_wired_charger_reports_its_wired_address(monkeypatch, tmp_path):
+    sysfs = make_sysfs(tmp_path, {"wlan0": (MMC, "phy0"), "eth0": ("devices/usb1/1-1/1-1.1/eth", None)})
+    data = get_wifi(monkeypatch, sysfs, "eth0", {"eth0": "192.168.1.20"})
+    assert (data["IP"], data["INTERFACE"], data["LINK"], data["USB"]) == ("192.168.1.20", "eth0", "wired", False)
+
+
+def test_usb_wifi_charger_reports_the_adapter(monkeypatch, pi_with_usb):
+    data = get_wifi(monkeypatch, pi_with_usb, "wlan1", {"wlan1": "192.168.1.51"})
+    assert (data["IP"], data["LINK"], data["USB"]) == ("192.168.1.51", "usb_wifi", True)
+
+
+def test_no_default_route_falls_back_to_the_wifi_client(monkeypatch, pi_with_usb):
+    data = get_wifi(monkeypatch, pi_with_usb, None, {})
+    assert (data["IP"], data["INTERFACE"], data["LINK"]) == (None, "wlan1", "usb_wifi")
