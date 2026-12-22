@@ -11,6 +11,9 @@ def _status_file_in_tmp(tmp_path, monkeypatch):
     import openeo_wifi_watchdog as wd
     monkeypatch.setattr(wd.wp, "STATUS_FILE", str(tmp_path / "status.json"))
     monkeypatch.setattr(wd.wp, "PIN_MARKER", str(tmp_path / "pinning.json"))
+    # No Wi-Fi interfaces unless a test builds its own sysfs: the build machine's must not count
+    (tmp_path / "no-sysfs").mkdir()
+    monkeypatch.setattr(wd.wi, "SYSFS_NET", str(tmp_path / "no-sysfs"))
 
 
 def step(state, now, up, pinned=P, profile=True, lock_age=None, pin_wanted=False):
@@ -319,7 +322,7 @@ def test_run_once_ignores_stale_lock(tmp_path):
 def test_run_once_periodic_health_fail_logs_bssid_and_loss(tmp_path, monkeypatch):
     st, lock = tmp_path / "s.json", tmp_path / "lock"
     wd.save_state(st, wd.default_state() | {"up_since": 0})
-    monkeypatch.setattr(wd.wp, "health_check", lambda run: wd.wp.HealthResult(False, 40, False, "192.168.1.1"))
+    monkeypatch.setattr(wd.wp, "health_check", lambda run, iface=None: wd.wp.HealthResult(False, 40, False, "192.168.1.1"))
     lines = wd.run_once(FakeRunner([UP, PIN, STATION]), 200, 1e9, st, lock)
     assert lines == ["HEALTH_FAIL bssid=AA:BB:CC:DD:EE:01 gateway=192.168.1.1 loss=40% rssi=-68 tx_failed=2 "
                      "failures=1"]
@@ -330,9 +333,9 @@ def test_run_once_repin_passes_and_logs_repin(tmp_path, monkeypatch):
     st, lock = tmp_path / "s.json", tmp_path / "lock"
     wd.save_state(st, wd.default_state() | {"unpinned_by_watchdog": True, "up_since": 0})
     sel = wd.wp.Selection("AA:BB:CC:DD:EE:02", 74, 60, 3, "pin")
-    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None: sel)
-    monkeypatch.setattr(wd.wp, "health_check", lambda run: wd.wp.HealthResult(True, 0, False))
-    monkeypatch.setattr(wd.wp, "station_info", lambda run: {"rssi": -58})
+    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None, iface=None: sel)
+    monkeypatch.setattr(wd.wp, "health_check", lambda run, iface=None: wd.wp.HealthResult(True, 0, False))
+    monkeypatch.setattr(wd.wp, "station_info", lambda run, iface=None: {"rssi": -58})
     run = FakeRunner([UP, NOPIN])
     lines = wd.run_once(run, 600, 1e9, st, lock)
     assert lines == ["REPIN bssid=AA:BB:CC:DD:EE:02 signal=74 loss=0% rssi=-58"]
@@ -345,8 +348,8 @@ def test_run_once_repin_rejected_runs_clear_and_reconnect(tmp_path, monkeypatch)
     st, lock = tmp_path / "s.json", tmp_path / "lock"
     wd.save_state(st, wd.default_state() | {"unpinned_by_watchdog": True, "up_since": 0})
     sel = wd.wp.Selection("AA:BB:CC:DD:EE:02", 74, 60, 3, "pin")
-    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None: sel)
-    monkeypatch.setattr(wd.wp, "health_check", lambda run: wd.wp.HealthResult(False, 100, False))
+    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None, iface=None: sel)
+    monkeypatch.setattr(wd.wp, "health_check", lambda run, iface=None: wd.wp.HealthResult(False, 100, False))
     run = FakeRunner([UP, NOPIN])
     lines = wd.run_once(run, 600, 1e9, st, lock)
     assert lines == ["PIN_REJECTED bssid=AA:BB:CC:DD:EE:02 signal=74 loss=100% source=repin",
@@ -358,7 +361,7 @@ def test_run_once_repin_rejected_runs_clear_and_reconnect(tmp_path, monkeypatch)
 def test_run_once_repin_no_node_stays_unpinned(tmp_path, monkeypatch):
     st, lock = tmp_path / "s.json", tmp_path / "lock"
     wd.save_state(st, wd.default_state() | {"unpinned_by_watchdog": True, "up_since": 0})
-    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None: wd.wp.Selection(reason="single"))
+    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None, iface=None: wd.wp.Selection(reason="single"))
     run = FakeRunner([UP, NOPIN])
     assert wd.run_once(run, 600, 1e9, st, lock) == []
     assert not any(is_con_up(c) for c in run.calls)
@@ -370,7 +373,7 @@ def test_run_once_matching_marker_triggers_repin_scan(tmp_path, monkeypatch):
     mk.write_text('{"profile_uuid": "u-1"}')
     wd.save_state(st, wd.default_state() | {"profile_uuid": "u-1", "up_since": 0})
     calls = []
-    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None:
+    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None, iface=None:
                         calls.append(1) or wd.wp.Selection(reason="single"))
     wd.run_once(FakeRunner([UP, NOPIN, UUID_U1]), 600, 1e9, st, lock, marker_path=str(mk))
     assert calls == [1]
@@ -405,8 +408,8 @@ def test_run_once_repin_failed_activation_is_a_rejection(tmp_path, monkeypatch):
     st, lock = tmp_path / "s.json", tmp_path / "lock"
     wd.save_state(st, wd.default_state() | {"unpinned_by_watchdog": True, "up_since": 0})
     sel = wd.wp.Selection("AA:BB:CC:DD:EE:02", 74, 60, 3, "pin")
-    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None: sel)
-    monkeypatch.setattr(wd.wp, "health_check", lambda run: wd.wp.HealthResult(True, None, True))
+    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None, iface=None: sel)
+    monkeypatch.setattr(wd.wp, "health_check", lambda run, iface=None: wd.wp.HealthResult(True, None, True))
     from conftest import fail
     run = FakeRunner([UP, NOPIN, (("nmcli", "connection", "up"), [fail(4), ok("")])])
     lines = wd.run_once(run, 600, 1e9, st, lock)
@@ -596,7 +599,7 @@ def test_run_once_repin_passes_exclusions(tmp_path, monkeypatch):
                                             "excluded_bssids": [P]})
     seen = {}
 
-    def fake_choose(run, ssid, sleep=None, exclude=None):
+    def fake_choose(run, ssid, sleep=None, exclude=None, iface=None):
         seen["exclude"] = exclude
         return wd.wp.Selection(reason="excluded")
 
@@ -610,7 +613,7 @@ def test_run_once_all_excluded_no_rejection(tmp_path, monkeypatch):
     wd.save_state(st, wd.default_state() | {"unpinned_by_watchdog": True, "up_since": 0,
                                             "excluded_bssids": [P]})
     monkeypatch.setattr(wd.wp, "choose_pin",
-                        lambda run, ssid, sleep=None, exclude=None: wd.wp.Selection(samples=3, reason="excluded"))
+                        lambda run, ssid, sleep=None, exclude=None, iface=None: wd.wp.Selection(samples=3, reason="excluded"))
     run = FakeRunner([UP, NOPIN])
     assert wd.run_once(run, 600, 1e9, st, lock) == []
     assert not any(is_con_up(c) for c in run.calls)
@@ -621,8 +624,8 @@ def test_run_once_rejected_repin_excludes_selection(tmp_path, monkeypatch):
     st, lock = tmp_path / "s.json", tmp_path / "lock"
     wd.save_state(st, wd.default_state() | {"unpinned_by_watchdog": True, "up_since": 0})
     sel = wd.wp.Selection("AA:BB:CC:DD:EE:02", 74, 60, 3, "pin")
-    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None: sel)
-    monkeypatch.setattr(wd.wp, "health_check", lambda run: wd.wp.HealthResult(False, 100, False))
+    monkeypatch.setattr(wd.wp, "choose_pin", lambda run, ssid, sleep=None, exclude=None, iface=None: sel)
+    monkeypatch.setattr(wd.wp, "health_check", lambda run, iface=None: wd.wp.HealthResult(False, 100, False))
     wd.run_once(FakeRunner([UP, NOPIN]), 600, 1e9, st, lock)
     assert wd.load_state(st)["excluded_bssids"] == ["AA:BB:CC:DD:EE:02"]
 
@@ -630,7 +633,7 @@ def test_run_once_rejected_repin_excludes_selection(tmp_path, monkeypatch):
 def test_run_once_unhealthy_unpin_excludes_pin(tmp_path, monkeypatch):
     st, lock = tmp_path / "s.json", tmp_path / "lock"
     wd.save_state(st, wd.default_state() | {"up_since": 0, "health_failures": 1, "health_losses": ["30%"]})
-    monkeypatch.setattr(wd.wp, "health_check", lambda run: wd.wp.HealthResult(False, 40, False, "192.168.1.1"))
+    monkeypatch.setattr(wd.wp, "health_check", lambda run, iface=None: wd.wp.HealthResult(False, 40, False, "192.168.1.1"))
     lines = wd.run_once(FakeRunner([UP, PIN, STATION]), 200, 1e9, st, lock)
     assert lines[1:] == ["UNPIN bssid=AA:BB:CC:DD:EE:01 reason=unhealthy loss=30%,40% gateway=192.168.1.1 "
                          "rssi=-68 roam_count=1",
@@ -823,7 +826,7 @@ def test_run_once_writes_status_and_last_event(tmp_path):
     status = json.loads(sp.read_text())
     assert level_code(status) in (("problem", "offline"), ("warning", "fallback"))
     assert status["last_event"].startswith("UNPIN") and status["last_event_at"] == 1e9 + 60
-    assert status["updated"] == 1e9 + 60 and set(status) == STATUS_KEYS
+    assert status["updated"] == 1e9 + 60 and set(status) == STATUS_KEYS | {"interface", "usb"}
     assert wd.load_state(st)["last_event"].startswith("UNPIN")
 
 
@@ -866,7 +869,7 @@ def test_run_once_does_not_count_setup_reconnects_after_lock_removed(tmp_path, m
     done.touch()
     now_wall = os.stat(done).st_mtime + 90          # setup finished 90 s ago
     events = [wd.wp.WpaEvent("drop", 1000 - 120, P), wd.wp.WpaEvent("drop", 1000 - 95, P)]
-    monkeypatch.setattr(wd.wp, "read_wpa_events", lambda run, cursor, boot: (events, "c1"))
+    monkeypatch.setattr(wd.wp, "read_wpa_events", lambda run, cursor, boot, iface=None: (events, "c1"))
     wd.run_once(FakeRunner([UP, PIN]), 1000, now_wall, st, lock)
     assert wd.load_state(st)["drops"] == []
 

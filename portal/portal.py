@@ -15,12 +15,12 @@ import socket
 import fcntl,struct,re
 from urllib.parse import parse_qs
 import wifi_pinning
+import wifi_interfaces
 
 
 PORT = 81
 DEFAULT_TIMEOUT = 30*60
 CONNECTION_NAME = "custom-wifi"
-WIFI_INTERFACE = "wlan0"
 DRYRUN=False
 SSH_DIR="/home/pi/.ssh"
 auth_keys_file = os.path.join(SSH_DIR, "authorized_keys")
@@ -38,8 +38,19 @@ start_time = time.time()
 # Startup / Shutdown hooks
 # =========================
 
+def client_interface():
+    """(name, usb) of the interface that joins the owner's network: a USB Wi-Fi adapter
+    when one is plugged in, otherwise the onboard radio, which also hosts the access point."""
+    interfaces = wifi_interfaces.list_interfaces()
+    name = wifi_interfaces.client_interface(interfaces)
+    return name, wifi_interfaces.is_usb(interfaces, name)
+
+
 def on_startup():
-    print("[STARTUP] Network startup")
+    interfaces = wifi_interfaces.list_interfaces()
+    usb = wifi_interfaces.usb_interface(interfaces)
+    print(f"[STARTUP] Network startup: access point on {wifi_interfaces.onboard_interface(interfaces)}, "
+          f"client Wi-Fi on {usb + ' (USB adapter)' if usb else 'the onboard radio'}")
     subprocess.run(['sudo','/home/pi/openeo/portal/tools/openeo_portal.bash', 'start'], check=False)
     print("[STARTUP] Webserver starting")
 
@@ -54,10 +65,18 @@ def on_shutdown():
 # =========================
 
 def api_get_wifi(params):
-    data=get_wifi_data()
+    iface, usb = client_interface()
+    data=get_wifi_data(iface)
     data["INTERNET"]=can_access_internet()
     data["SSH"]=get_ssh_public_key()
-    data["IP"]=get_ip_address(WIFI_INTERFACE)
+    # Show the address of whatever carries the default route: on a wired charger the
+    # Wi-Fi client has no address, so it would show as null
+    route = wifi_interfaces.default_route_interface()
+    link = route or iface
+    data["IP"]=get_ip_address(link)
+    data["INTERFACE"]=link
+    data["LINK"]=wifi_interfaces.link_kind(link) if route else ("usb_wifi" if usb else "wifi")
+    data["USB"]=data["LINK"] == "usb_wifi"
     data["PINNED"]=wifi_pinning.get_pin(wifi_pinning.make_runner(sudo=True))
     return data
 
@@ -226,11 +245,11 @@ def can_access_internet(host="8.8.8.8", port=53, timeout=3):
         return False
 
 
-def get_wifi_data():
+def get_wifi_data(iface):
     active_network=""
     try:
         result = subprocess.run(
-            ['sudo','nmcli', '--get-values=SSID,IN-USE', 'dev', 'wifi', 'list', 'ifname', WIFI_INTERFACE],
+            ['sudo','nmcli', '--get-values=SSID,IN-USE', 'dev', 'wifi', 'list', 'ifname', iface],
             capture_output=True, text=True, check=True
         )
         ssids = []
@@ -276,9 +295,11 @@ def is_valid_password(password):
         re.match(r"^[\x21-\x7E]+$", password)  # Printable ASCII without spaces
     )
 
-def setup_wifi_connection(ssid, password, run=None, sleep=time.sleep):
+def setup_wifi_connection(ssid, password, run=None, sleep=time.sleep, interface=None):
     """Create the custom-wifi profile and connect. On a multi-AP network, pin the strongest
     BSSID, and keep the pin only if the connection and the gateway health check succeed.
+    The profile is bound to a USB Wi-Fi adapter when one is plugged in, leaving the onboard
+    radio to the access point; interface overrides the choice, as (name, usb).
     Returns (success, message, pinned_bssid, pinned_signal)."""
     if DRYRUN:
         print(f"setup_wifi_connection {ssid} - dryrun - not executed\n")
@@ -286,6 +307,7 @@ def setup_wifi_connection(ssid, password, run=None, sleep=time.sleep):
 
     if run is None:
         run = wifi_pinning.make_runner(sudo=True)
+    iface, usb = interface or client_interface()
 
     def connect():
         # Refresh the lock first: a slow connect must not let it look stale to the watchdog
@@ -302,12 +324,14 @@ def setup_wifi_connection(ssid, password, run=None, sleep=time.sleep):
         result = run([
             'nmcli', 'connection', 'add',
             'type', 'wifi',
-            'ifname', WIFI_INTERFACE,
+            'ifname', iface,
             'con-name', CONNECTION_NAME,
             'ssid', ssid
         ])
         if result.returncode != 0:
             return False, f"nmcli error: {result.stderr.strip()}", None, None
+        print(wifi_pinning.format_event("IFACE", {
+            "iface": iface, "usb": "yes" if usb else "no", "source": "setup"}), flush=True)
 
         # The watchdog keeps re-pinning only profiles named in this marker, even after a reboot
         uuid = wifi_pinning.profile_uuid(run)
@@ -326,7 +350,7 @@ def setup_wifi_connection(ssid, password, run=None, sleep=time.sleep):
             return False, f"nmcli error: {result.stderr.strip()}", None, None
 
         # Pin the strongest node if several share this SSID
-        selection = wifi_pinning.choose_pin(run, ssid, sleep)
+        selection = wifi_pinning.choose_pin(run, ssid, sleep, iface=iface)
         pinned = selection.bssid if selection.bssid and wifi_pinning.set_pin(run, selection.bssid) else None
 
         # Bring up the connection
@@ -340,12 +364,12 @@ def setup_wifi_connection(ssid, password, run=None, sleep=time.sleep):
             pinned = None
             result = connect()
         elif pinned:
-            health = wifi_pinning.health_check(run)
+            health = wifi_pinning.health_check(run, iface)
             loss = None if health.skipped else f"{health.loss}%"
             if health.passed:
                 print(wifi_pinning.format_event("PIN", {
                     "bssid": pinned, "signal": selection.signal, "runner_up": selection.runner_up,
-                    "samples": selection.samples, "loss": loss, **wifi_pinning.station_info(run)}), flush=True)
+                    "samples": selection.samples, "loss": loss, **wifi_pinning.station_info(run, iface)}), flush=True)
             else:
                 print(wifi_pinning.format_event("PIN_REJECTED", {
                     "bssid": pinned, "signal": selection.signal, "loss": loss, "source": "setup"}), flush=True)

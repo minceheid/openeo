@@ -25,6 +25,7 @@ OpenEO is an open-source alternative that can be directly installed on EO Smart 
 - **Real-Time Monitoring**: Live charger status, power metrics, and diagnostics
 - **Session Logging**: Complete charging history with energy consumption (kWh) and cost analysis
 - **Configuration Portal**: Web-based setup for WiFi, timezone, and SSH keys (accessible for 30 minutes after reboot)
+- **USB WiFi Adapter Support**: Plug in a USB WiFi adapter for a stronger link to your home network; the Pi's onboard WiFi then hosts only the OpenEO setup network
 
 ### ☀️ Solar Integration
 Smart charging based on solar generation with:
@@ -155,6 +156,7 @@ https://github.com/homebridge-plugins/homebridge-openeo
 | RSA | `ssh-rsa` | Standard RSA public-key format |
 
    - **Note**: Configuration portal is active for 30 minutes after every reboot and once WiFi is configured can also be accessed via `http://<charger-ip>:81/`
+   - **Note**: If a USB WiFi adapter is plugged in, the charger joins your home WiFi through the adapter (see [Using a USB WiFi Adapter](#using-a-usb-wifi-adapter))
    
 
 9. **Access Main Interface**
@@ -469,6 +471,17 @@ Normal during initial boot—software is establishing communication with charger
 <p align="center">
 <img src="https://github.com/user-attachments/assets/8cfa69fe-603f-45b7-bbae-3bec67837291" style="width:50%; height:auto;"/>
 </p>
+
+### Using a USB WiFi Adapter
+If the charger's WiFi signal is weak (the Pi's onboard antenna sits inside the enclosure), you can plug a USB WiFi adapter into the Raspberry Pi. A Pi Zero needs a micro-USB OTG adapter.
+
+- When you join a network in the configuration portal, OpenEO uses the USB adapter for the connection to your home WiFi. The Pi's onboard WiFi keeps hosting the `OpenEO` setup network.
+- OpenEO tells the two apart by how they are connected, not by name, so it doesn't matter whether the adapter shows up as `wlan1`, `wlan2` or even `wlan0`.
+- Plugging the adapter in later also works: about a minute after it appears, the connection moves to it. If the adapter is unplugged, the connection moves straight back to the onboard WiFi.
+- If the adapter can't connect, or stays disconnected for 10 minutes, OpenEO goes back to the onboard WiFi until the next reboot or the next time you join a network.
+- Your router normally gives the adapter a different IP address from the onboard WiFi, so after the switch use `http://openeo.local/` or look up the new address on your router.
+- Each move is logged as an `IFACE` line on the WiFi tab of the System Logs page.
+- The adapter needs a driver that Raspberry Pi OS already includes. Check that it appears in `iw dev` after you plug it in.
 
 ---
 

@@ -45,6 +45,8 @@ WEAK_RUNS = 3
 AUTH_FAIL_HOLD = 600
 OFFLINE_AFTER = 60
 DROPS_WARN = 2
+USB_SETTLE = 60          # a USB adapter must stay plugged in this long before the profile moves to it
+USB_GIVEUP_AFTER = 600   # down this long on the USB adapter: move back to the onboard radio
 SETUP_LOCK = "/run/openeo-wifi-setup.lock"
 SETUP_DONE = "/run/openeo-wifi-setup.done"    # touched when a setup ends; see setup_done_path()
 STATE_FILE = "/run/openeo-wifi-watchdog/state.json"
@@ -52,6 +54,8 @@ STATUS_FILE = "/run/openeo-wifi-watchdog/status.json"
 # Survives reboots: setup records the profile it created, so the watchdog knows to keep it pinned
 PIN_MARKER = "/var/lib/openeo-wifi/pinning.json"
 CONNECTION_NAME = "custom-wifi"
+# The client interface when nothing else is known. With a USB Wi-Fi adapter plugged in the
+# client is the adapter (see wifi_interfaces.py), so callers pass the interface explicitly
 WIFI_INTERFACE = "wlan0"
 
 
@@ -185,10 +189,10 @@ def select_bssid(samples, ssid, exclude=frozenset()):
     return Selection(best[2], best[0], second[0], len(samples), "pin")
 
 
-def scan_samples(run, sleep=time.sleep):
+def scan_samples(run, sleep=time.sleep, iface=WIFI_INTERFACE):
     """Take SCAN_SAMPLES scans. Failed scans are skipped; if all fail, use NM's cached results."""
     cmd = ['nmcli', '-t', '-f', 'BSSID,SSID,SIGNAL', 'dev', 'wifi', 'list',
-           'ifname', WIFI_INTERFACE, '--rescan']
+           'ifname', iface, '--rescan']
     samples = []
     for i in range(SCAN_SAMPLES):
         if i:
@@ -203,8 +207,8 @@ def scan_samples(run, sleep=time.sleep):
     return samples
 
 
-def choose_pin(run, ssid, sleep=time.sleep, exclude=frozenset()):
-    return select_bssid(scan_samples(run, sleep), ssid, exclude)
+def choose_pin(run, ssid, sleep=time.sleep, exclude=frozenset(), iface=WIFI_INTERFACE):
+    return select_bssid(scan_samples(run, sleep, iface), ssid, exclude)
 
 
 # =========================
@@ -222,12 +226,12 @@ class HealthResult:
 SKIPPED = HealthResult(True, None, True)
 
 
-def health_check(run):
-    """Ping the gateway over wlan0. Anything that stops the check running counts as a pass."""
-    gateway = run(['nmcli', '-g', 'IP4.GATEWAY', 'device', 'show', WIFI_INTERFACE]).stdout.strip()
+def health_check(run, iface=WIFI_INTERFACE):
+    """Ping the gateway over the client interface. Anything that stops the check running counts as a pass."""
+    gateway = run(['nmcli', '-g', 'IP4.GATEWAY', 'device', 'show', iface]).stdout.strip()
     if not gateway:
         return SKIPPED
-    result = run(['ping', '-c', str(HEALTH_PINGS), '-i', '0.2', '-W', '1', '-I', WIFI_INTERFACE, gateway])
+    result = run(['ping', '-c', str(HEALTH_PINGS), '-i', '0.2', '-W', '1', '-I', iface, gateway])
     # ping exits 1 when replies are lost, so parse the summary whatever the return code
     match = re.search(r"(\d+(?:\.\d+)?)% packet loss", result.stdout or "")
     if result.returncode == 127 or not match:
@@ -236,9 +240,9 @@ def health_check(run):
     return HealthResult(loss <= HEALTH_MAX_LOSS, loss, False, gateway)
 
 
-def station_info(run):
-    """Read signal and tx counters from 'iw dev wlan0 station dump'. Logged only, never acted on."""
-    result = run(['iw', 'dev', WIFI_INTERFACE, 'station', 'dump'])
+def station_info(run, iface=WIFI_INTERFACE):
+    """Read signal and tx counters from 'iw dev <iface> station dump'. Logged only, never acted on."""
+    result = run(['iw', 'dev', iface, 'station', 'dump'])
     if result.returncode != 0:
         return {}
     patterns = [("rssi", r"^\s*signal:\s*(-?\d+)", int),
@@ -327,9 +331,9 @@ class LinkState:
             self.bssid = norm_bssid(self.bssid) or None
 
 
-def iw_link(run):
+def iw_link(run, iface=WIFI_INTERFACE):
     """Kernel view of the link: (state, bssid, rssi); state is connected, disconnected or unknown."""
-    result = run(['iw', 'dev', WIFI_INTERFACE, 'link'])
+    result = run(['iw', 'dev', iface, 'link'])
     if result.returncode != 0:
         return "unknown", None, None
     out = result.stdout
@@ -342,16 +346,28 @@ def iw_link(run):
     return "unknown", None, None
 
 
-def link_state(run):
-    result = run(['nmcli', '-g', 'GENERAL.STATE,GENERAL.CONNECTION', 'device', 'show', WIFI_INTERFACE])
+def link_state(run, iface=WIFI_INTERFACE):
+    result = run(['nmcli', '-g', 'GENERAL.STATE,GENERAL.CONNECTION', 'device', 'show', iface])
     lines = result.stdout.splitlines() + ["", ""]
     nm_up = lines[0].startswith("100") and lines[1].strip() == CONNECTION_NAME
-    state, bssid, rssi = iw_link(run)
+    state, bssid, rssi = iw_link(run, iface)
     return LinkState(nm_up and state != "disconnected", bssid, rssi)
 
 
-def link_up(run):
-    return link_state(run).up
+def link_up(run, iface=WIFI_INTERFACE):
+    return link_state(run, iface).up
+
+
+def profile_interface(run):
+    """The interface custom-wifi is bound to, or "" if it is unbound or missing."""
+    result = run(['nmcli', '-g', 'connection.interface-name', 'connection', 'show', CONNECTION_NAME])
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def set_profile_interface(run, iface):
+    """Bind custom-wifi to iface. Takes effect at the next activation."""
+    return run(['nmcli', 'connection', 'modify', CONNECTION_NAME,
+                'connection.interface-name', iface]).returncode == 0
 
 
 def profile_ssid(run):
@@ -363,7 +379,12 @@ def profile_ssid(run):
 # wpa_supplicant journal (the source of drop events)
 # =========================
 
-DROP_RE = re.compile(r'^wlan0: CTRL-EVENT-DISCONNECTED bssid=([0-9A-Fa-f:]{17})')
+def drop_re(iface=WIFI_INTERFACE):
+    """Matches a drop on the client interface. Others (an idle radio, the access point) don't count."""
+    return re.compile('^' + re.escape(iface) + r': CTRL-EVENT-DISCONNECTED bssid=([0-9A-Fa-f:]{17})')
+
+
+DROP_RE = drop_re()
 
 
 @dataclass
@@ -373,8 +394,9 @@ class WpaEvent:
     bssid: str | None = None
 
 
-def parse_wpa_journal(stdout, boot_id=""):
+def parse_wpa_journal(stdout, boot_id="", iface=WIFI_INTERFACE):
     """Parse `journalctl -o json` output (one object per line) into events and the last cursor."""
+    drop = drop_re(iface)
     events, cursor = [], None
     for line in stdout.splitlines():
         try:
@@ -393,7 +415,7 @@ def parse_wpa_journal(stdout, boot_id=""):
             at = int(entry["__MONOTONIC_TIMESTAMP"]) / 1e6
         except (KeyError, TypeError, ValueError):
             continue
-        m = DROP_RE.match(message)
+        m = drop.match(message)
         if m:
             events.append(WpaEvent("drop", at, norm_bssid(m.group(1))))
         elif 'reason=WRONG_KEY' in message or 'pre-shared key may be incorrect' in message:
@@ -401,14 +423,14 @@ def parse_wpa_journal(stdout, boot_id=""):
     return events, cursor
 
 
-def read_wpa_events(run, cursor, boot_id):
+def read_wpa_events(run, cursor, boot_id, iface=WIFI_INTERFACE):
     """New wpa_supplicant events since the cursor, or the last FLAP_WINDOW seconds without one."""
     base = ['journalctl', '-t', 'wpa_supplicant', '-b']
     tail = ['-o', 'json', '--no-pager']
     result = run(base + ['--after-cursor', cursor] + tail) if cursor else None
     if result is None or result.returncode != 0:
         result = run(base + ['--since', f'-{FLAP_WINDOW}s'] + tail)
-    events, new_cursor = parse_wpa_journal(result.stdout, boot_id)
+    events, new_cursor = parse_wpa_journal(result.stdout, boot_id, iface)
     return events, new_cursor or cursor
 
 
