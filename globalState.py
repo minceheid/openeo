@@ -146,6 +146,7 @@ defaultConfig = {
         "wifi_health" : { "enabled" : True },
         "homeassistant" : { "enabled" : False },
         "cloud" : {"enabled": True},
+        "versionreport" : {"enabled": True},
         }
 
 configDB = openeoConfigClass(defaultConfig)

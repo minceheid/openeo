@@ -31,6 +31,7 @@ class cloudClassPlugin(PluginSuperClass):
     looptime=15
     maxfailurecount=int((24*60*60)/looptime) # about 24h
     ssl_sock=None
+    connected=False # True while the server accepts our connection
 
 
     def poll(self):
@@ -121,6 +122,7 @@ class cloudClassPlugin(PluginSuperClass):
 
                 _LOGGER.warning(f"OpenEO Cloud Connection - Sucessfully Authorised.")
                 self.failurecount=0
+                self.connected=True
 
                 # Command loop
                 while True:
@@ -151,6 +153,7 @@ class cloudClassPlugin(PluginSuperClass):
                 continue
                
             finally:
+                self.connected=False
                 try:
                     self.ssl_sock.close()
                 except:
