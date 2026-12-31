@@ -50,8 +50,8 @@ export default function VersionReportPrompt({ status }) {
         </h2>
         <div className="text-white/80 leading-relaxed space-y-3">
           <p>
-            We would like to know how many chargers OpenEO has saved from landfill, and which versions
-            people are running.
+            We would very much like to know how many EO chargers OpenEO has saved from landfill, and to
+            understand what versions are being run.
           </p>
           <p>
             If you agree, your charger will send its OpenEO version ({status.app_version}) to openeo.uk
