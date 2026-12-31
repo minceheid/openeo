@@ -264,6 +264,7 @@ Fine-tune current transformer readings (recommended from tablet/laptop):
 - **Charger Options → Mains Voltage Correction**: scales the voltage reported by the charger (default 77.8%). Fine-tune it against a voltmeter reading to make session kWh more accurate
 - **Switch → Retain state on restart**: on by default. Turn it off so that no power is delivered after a restart until charging is turned on again
 - **Scheduler → Schedule Clockface Step Size**: 5, 10 or 15 minutes per step on the schedule clockface
+- **Version Reporting → Send Version Reports**: on by default. Turn it off to stop [version reports](#-version-reports)
 
 ### System Logs
 Open **System Logs** from the menu to read the charger's logs without SSH. It has three tabs:
@@ -424,6 +425,14 @@ Access your charger from anywhere via secure encrypted connection.
 <img src="https://github.com/user-attachments/assets/c840e866-c1f3-4299-94b8-5d183af61c09" style="width:50%; height:auto;"/>
 <img src="https://github.com/user-attachments/assets/dc4edc98-d51a-482d-9fd4-5ab8ee83ecf6" style="width:50%; height:auto;"/>
 </p>
+
+---
+
+## 📊 Version Reports
+
+Once a day, a charger that is not connected to OpenEO Cloud sends its charger ID and OpenEO version to openeo.uk. This tells the project how many chargers use each version. Nothing else is sent, and we don't save your IP address with the report. A report is deleted if no more arrive for 90 days.
+
+To turn it off, go to **Settings → Version Reporting** and set **Send Version Reports** to "No". See the [privacy policy](https://openeo.uk/privacy.html).
 
 ---
 
