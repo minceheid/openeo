@@ -54,9 +54,8 @@ export default function VersionReportPrompt({ status }) {
             people are running.
           </p>
           <p>
-            If you agree, your charger will send its charger ID
-            {status.eo_serial_number && ` (${status.eo_serial_number})`} and OpenEO version (
-            {status.app_version}) to openeo.uk once a day. Nothing else is sent.
+            If you agree, your charger will send its OpenEO version ({status.app_version}) to openeo.uk
+            once a week. Nothing else is sent or stored.
           </p>
           <p>
             You can change your mind at any time in Settings, under Version Reporting. See our{" "}

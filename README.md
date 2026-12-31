@@ -430,7 +430,7 @@ Access your charger from anywhere via secure encrypted connection.
 
 ## 📊 Version Reports
 
-We would like to know how many chargers OpenEO has saved from landfill, and which versions they run. The home page asks if you want to help. If you agree, your charger sends its charger ID and OpenEO version to openeo.uk once a day. Nothing else is sent, and we don't save your IP address with the report. A report is deleted if no more arrive for 90 days.
+We would like to know how many chargers OpenEO has saved from landfill, and which versions they run. The home page asks if you want to help. If you agree, your charger sends its OpenEO version to openeo.uk once a week. Nothing else is sent or stored. The report doesn't say which charger sent it, so we only keep a count for each version.
 
 Nothing is sent unless you agree. If you decline, you are not asked again until you update OpenEO. Chargers connected to OpenEO Cloud are not asked, because the cloud already knows their version.
 
