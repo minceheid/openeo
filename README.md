@@ -557,7 +557,7 @@ Several ways to support the project:
 
 **Safety**: Ensure you understand the electrical safety implications of controlling an EV charger before installation. Use at your own risk.
 
-Copyright © 2025 Mike Scott and contributors
+Copyright © 2025–2027 Mike Scott and contributors
 
 ---
 
