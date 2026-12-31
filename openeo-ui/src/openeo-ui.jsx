@@ -5,6 +5,7 @@ import ClockFace from "./Carousel/openeo-ClockFace";
 import SolarTimer from "./Carousel/openeo-SolarTimer";
 import EVChargerStatus from "./Carousel/openeo-Status";
 import { useToastContext } from "./openeo-Toast";
+import VersionReportPrompt from "./openeo-VersionReportPrompt";
 import { buildUrl, getControllerConnectionStatus } from './utils/funcs';
 import { uiCss,globalCss,styles } from './utils/styles';
 
@@ -369,6 +370,7 @@ const isInitialising =
   return (
     <>
     <style>{uiCss}</style>
+    {config?.versionreport?.ask && status && <VersionReportPrompt status={status} />}
     <div className="min-h-screen w-full bg-[#1e242b] text-white flex justify-center p-6 " id="mainDiv">
 
       <div className="w-full max-w-5xl">
