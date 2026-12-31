@@ -264,7 +264,7 @@ Fine-tune current transformer readings (recommended from tablet/laptop):
 - **Charger Options → Mains Voltage Correction**: scales the voltage reported by the charger (default 77.8%). Fine-tune it against a voltmeter reading to make session kWh more accurate
 - **Switch → Retain state on restart**: on by default. Turn it off so that no power is delivered after a restart until charging is turned on again
 - **Scheduler → Schedule Clockface Step Size**: 5, 10 or 15 minutes per step on the schedule clockface
-- **Version Reporting → Send Version Reports**: on by default. Turn it off to stop [version reports](#-version-reports)
+- **Version Reporting → Send Version Reports**: off unless you agree to send [version reports](#-version-reports)
 
 ### System Logs
 Open **System Logs** from the menu to read the charger's logs without SSH. It has three tabs:
@@ -430,9 +430,11 @@ Access your charger from anywhere via secure encrypted connection.
 
 ## 📊 Version Reports
 
-Once a day, a charger that is not connected to OpenEO Cloud sends its charger ID and OpenEO version to openeo.uk. This tells the project how many chargers use each version. Nothing else is sent, and we don't save your IP address with the report. A report is deleted if no more arrive for 90 days.
+We would like to know how many chargers OpenEO has saved from landfill, and which versions they run. The home page asks if you want to help. If you agree, your charger sends its OpenEO version to openeo.uk once a week. Nothing else is sent or stored. The report doesn't say which charger sent it, so we only keep a count for each version.
 
-To turn it off, go to **Settings → Version Reporting** and set **Send Version Reports** to "No". See the [privacy policy](https://openeo.uk/privacy.html).
+Nothing is sent unless you agree. If you decline, you are not asked again until you update OpenEO. Chargers connected to OpenEO Cloud are not asked, because the cloud already knows their version.
+
+To change your mind at any time, go to **Settings → Version Reporting** and change **Send Version Reports**. See the [privacy policy](https://openeo.uk/privacy.html).
 
 ---
 
