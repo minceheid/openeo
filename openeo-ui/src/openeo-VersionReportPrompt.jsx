@@ -67,11 +67,11 @@ export default function VersionReportPrompt({ status }) {
           </p>
         </div>
         <div className="mt-6 flex gap-3">
-          <button className={button} disabled={saving} onClick={() => answer(false)}>
-            No thanks
-          </button>
           <button className={button} disabled={saving} onClick={() => answer(true)}>
             Yes, count it
+          </button>
+          <button className={button} disabled={saving} onClick={() => answer(false)}>
+            No thanks
           </button>
         </div>
       </div>
